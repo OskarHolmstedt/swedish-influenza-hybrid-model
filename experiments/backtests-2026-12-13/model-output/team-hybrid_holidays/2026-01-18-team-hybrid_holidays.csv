@@ -1,0 +1,13 @@
+reference_date,target,horizon,location,output_type,output_type_id,value
+2026-01-18,weekly incident influenza cases,0,SE,mean,,1799.40
+2026-01-18,weekly incident influenza cases,1,SE,mean,,1885.99
+2026-01-18,weekly incident influenza cases,2,SE,mean,,1936.60
+2026-01-18,weekly incident influenza cases,3,SE,mean,,1948.60
+2026-01-18,weekly incident influenza cases,0,SE-M,mean,,153.18
+2026-01-18,weekly incident influenza cases,1,SE-M,mean,,166.21
+2026-01-18,weekly incident influenza cases,2,SE-M,mean,,175.78
+2026-01-18,weekly incident influenza cases,3,SE-M,mean,,181.10
+2026-01-18,weekly incident influenza cases,0,SE-O,mean,,290.46
+2026-01-18,weekly incident influenza cases,1,SE-O,mean,,318.36
+2026-01-18,weekly incident influenza cases,2,SE-O,mean,,335.84
+2026-01-18,weekly incident influenza cases,3,SE-O,mean,,340.41

@@ -1,0 +1,308 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.1cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{1.4ex plus .3ex}{0.6ex}{\normalfont\large\bfseries}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{1.0ex plus .2ex}{0.4ex}{\normalfont\normalsize\bfseries}}
+\makeatother
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6ex}
+\newcommand{\NB}{\operatorname{NB}}
+\newcommand{\GRU}{\operatorname{GRU}}
+\newcommand{\1}{\mathbf{1}}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries A hybrid neural--renewal model for weekly influenza forecasts}\\[0.8ex]
+Oskar Holmstedt\\
+{\small Chalmers University of Technology and University of Gothenburg}\\[0.6ex]
+{\small Model note for the Swedish Influenza Forecast Hub \quad$\cdot$\quad Draft, 13 December 2026}
+\end{center}
+
+\textbf{Summary.} A recurrent network estimates the current state of the epidemic from
+recent observations. A renewal equation with susceptible depletion carries that state
+forward, with a learned calendar modulation of transmission. All parameters are learned
+jointly by maximising a negative-binomial likelihood over past seasons. The network
+performs state estimation; the epidemic dynamics perform extrapolation:
+\[
+  (\bm u_{W-11},\dots,\bm u_W) \;\xrightarrow{\;\text{GRU}\;}\; (x_0,\,r,\,K)
+  \;\xrightarrow{\;\text{renewal}\;}\; (x_d)_{d=1}^{28}
+  \;\xrightarrow{\;\text{weekly sums}\;}\; (\mu_h)_{h=0}^{3}.
+\]
+The model uses only the hub's own data and dates. Its mean absolute error relative to
+persistence is 0.66 on the 2024/25 hold-out season, 0.53 on the hub's 2025/26
+retrospective backtest and 0.35 on the 2026/27 rounds so far. At horizon~3 it is more
+accurate in the backtest than any of the hub's models.
+
+\section{Task and data}
+Let $y_{\ell,w}$ be the laboratory-confirmed influenza cases (types A and B combined)
+reported in location $\ell\in\{\text{SE},\text{SE-M},\text{SE-O}\}$ in ISO week $w$. A
+forecast made with data through week $W$, the Sunday before the reference date, targets
+$y_{\ell,W+1+h}$ for horizons $h=0,\dots,3$. Days $d$ are counted from the last day of
+week $W$ ($d=0$), so week $W+1+h$ consists of days $d=7h+1,\dots,7h+7$.
+
+Only hub files are read. A retrospective 2025/26 round reads its own frozen input file.
+A live round combines the latest retrospective file (history from 2015), the final
+2025/26 outcomes and the live target data from ISO week 30 of 2026. Observations after
+week $W$ are always removed, and the forecast is refused if week $W$ is missing for any
+location. Weeks without data (the start of 2015 and weeks 24--29 of 2026) are carried
+forward and flagged. Calendar features are computed from dates. Write
+$\eta_w=\log(1+y_{\ell,w})$ and $\eta^{\mathrm N}_w$ for the national series; the
+location index $\ell$ is suppressed where unambiguous.
+
+\section{Model}
+\subsection{Encoder: state estimation}
+For each of the last twelve weeks $t=W-11,\dots,W$ the GRU receives
+\[
+  \bm u_t=\bigl(\eta_t-\eta_W,\;\eta_t/8,\;\eta_t-\eta_{t-1},\;
+  \eta^{\mathrm N}_t-\eta^{\mathrm N}_W,\;\eta^{\mathrm N}_t-\eta^{\mathrm N}_{t-1},\;
+  \1\{y_t\text{ missing}\}\bigr)\in\mathbb R^6 .
+\]
+A static vector $\bm v\in\mathbb R^{10}$ holds the seasonal harmonics $\bm s(t_W)$ of the
+origin date, where for day of year $\tau_t$
+\[
+  \bm s(t)=\bigl(\sin(2\pi\tau_t/365.25),\;\cos(2\pi\tau_t/365.25),\;
+  \sin(4\pi\tau_t/365.25),\;\cos(4\pi\tau_t/365.25)\bigr).
+\]
+It also holds the location indicator $\bm e_\ell\in\{0,1\}^3$; the
+scaled cumulative season count
+$\bigl(\log(1+\sum_{w\in\mathcal S,\,w\le W}y_w)-\eta_W\bigr)/5$, where the season
+$\mathcal S$ starts in ISO week 35; the drop from the season maximum
+$\max_{w\in\mathcal S,\,w\le W}\eta_w-\eta_W$; and $\eta_W/8$. With hidden state
+$\bm z\in\mathbb R^{32}$,
+\[
+  \bm z=\GRU(\bm u_{W-11},\dots,\bm u_W),\qquad
+  \bm o=A_2\tanh\!\bigl(A_1[\bm z;\bm v]+\bm b_1\bigr)+\bm b_2 .
+\]
+The model has $C\in\{1,2\}$ hidden epidemics; $C=1$ is the submitted configuration.
+For $C=1$, $\bm o=(a,\varrho_1,\kappa_1)$ and $\pi_1=1$. For $C=2$,
+$\bm o=(a,\varrho_1,\kappa_1,\sigma,\varrho_2,\kappa_2)$,
+$\pi_2=(1+e^{-\sigma})^{-1}$ and $\pi_1=1-\pi_2$. The state at $d=0$ is
+\[
+  x_0=\frac{y_W+\tfrac12}{7}\,e^{a},\qquad x_{c,0}=\pi_c x_0,\qquad
+  r_c=0.3\tanh\varrho_c,\qquad K_c=7x_0\,e^{\kappa_c}.
+\]
+Here $x_0$ is daily incidence on the reported-case scale, $r_c$ the daily growth rate of
+epidemic $c$, and $K_c$ its remaining susceptible capacity in reported-case units:
+$K_c=qS_{c,W}$ for ascertainment fraction $q$ and susceptibles $S_{c,W}$ at the origin.
+Recent incidence is taken to be exponential, $x_{c,-j}=x_{c,0}e^{-r_cj}$ for
+$j=0,\dots,13$.
+
+\subsection{Decoder: renewal equation with depletion}
+Let $\omega_k$, $k=1,\dots,14$, be a Gamma generation interval with mean 3 and standard
+deviation 1.5 days, discretised as $\omega_k\propto P(k-\tfrac12<T\le k+\tfrac12)$ and
+normalised. For each epidemic $c$ and day $d=1,\dots,28$,
+\begin{equation}
+  x_{c,d}=R_{*,c}\,e^{\Delta\gamma_d}\,S_{c,d}\sum_{k=1}^{14}\omega_k\,x_{c,d-k},\qquad
+  R_{*,c}=\Bigl(\sum_{k=1}^{14}\omega_k e^{-r_ck}\Bigr)^{-1},\qquad
+  S_{c,d}=\max\Bigl\{1-\frac{Q_{c,d-1}}{K_c},\,10^{-3}\Bigr\},
+  \label{eq:renewal}
+\end{equation}
+where $Q_{c,d}=\sum_{d'=1}^{d}x_{c,d'}$, $Q_{c,0}=0$, and $R_{*,c}$ solves the
+Euler--Lotka equation for $r_c$. The forecast means and the reconstructions of the two
+observed weeks are
+\[
+  \mu_h=\sum_{c=1}^{C}\sum_{d=7h+1}^{7h+7}x_{c,d}\quad(h=0,\dots,3),\qquad
+  \tilde\mu_{W}=\sum_{c=1}^{C}\sum_{j=0}^{6}x_{c,-j},\qquad
+  \tilde\mu_{W-1}=\sum_{c=1}^{C}\sum_{j=7}^{13}x_{c,-j}.
+\]
+Three properties follow. (i) With $S_{c,d}\equiv1$ and $\Delta\gamma_d\equiv0$ the
+recursion gives $x_{c,d}=x_{c,0}e^{r_cd}$: the encoder's growth estimate is a steady
+state, and the forecast bends only through depletion or the calendar. (ii) $S_{c,d}$ is
+the SIR depletion factor $S_c(t_W+d)/S_c(t_W)$, so an epidemic turns over once
+$R_{*,c}e^{\Delta\gamma_d}S_{c,d}<1$. (iii) $x_{c,d}\ge0$.
+
+\subsection{Calendar modulation}
+A small network gives a bounded log-multiplier of transmission,
+\[
+  \gamma_\ell(t)=\tanh\!\Bigl(B_2\tanh\!\bigl(B_1[\bm s(t-\delta);\bm b(t-\delta);\bm e_\ell]
+  +\bm\beta_1\bigr)+\beta_2\Bigr),\qquad \Delta\gamma_d=\gamma_\ell(t_W+d)-\gamma_\ell(t_W),
+\]
+with a hidden layer of width 16 and $\delta=7$ days from infection to report. The
+holiday indicators $\bm b(t)\in\{0,1\}^7$ mark the Christmas break (21 December to
+7 January), ISO weeks 7, 8 and 9 (sportlov, which differs by region), Easter (Good
+Friday to the following Friday), ISO week 44 (höstlov) and summer (12 June to
+18 August). Only the change $\Delta\gamma_d$ over the 28-day window enters
+\eqref{eq:renewal}, never the level of $\gamma_\ell$.
+
+Seasonality therefore enters the model by two routes: through $\bm s(t)$ in the
+calendar network, which changes transmission over the forecast window, and through
+$\bm s(t_W)$ in the encoder input $\bm v$, which can shape the estimated state.
+
+\subsection{Observation model and training}
+Counts are negative binomial with location-specific dispersion,
+$y\sim\NB(\mu,\alpha_\ell)$ with $\operatorname{Var}y=\mu+\alpha_\ell\mu^2$. All
+parameters $\theta$ (GRU, encoder head, calendar network, $\log\alpha_\ell$; 5\,575 for
+$C=1$ and 5\,674 for $C=2$) minimise
+\[
+  \mathcal L(\theta)=
+  \operatorname*{mean}_{(W,\ell,h)}\bigl[-\log\NB(y_{\ell,W+1+h}\mid\mu_h,\alpha_\ell)\bigr]
+  +\tfrac12\operatorname*{mean}_{(W,\ell),\,j\in\{0,1\}}
+  \bigl[-\log\NB(y_{\ell,W-j}\mid\tilde\mu_{W-j},\alpha_\ell)\bigr],
+\]
+with the means taken over training windows. A window is an origin $W$ whose targets are
+observed by the training cutoff, whose ISO week lies outside 23--34, and whose targets
+avoid 9 March 2020 to 30 June 2022. Gradients pass through the 28-step recursion. Each
+network is trained with full-batch Adam (learning rate $5\cdot10^{-3}$, weight decay
+$10^{-4}$, gradient-norm clipping at 5) for 300 epochs. Five networks with different
+random seeds form the forecast $\hat y_h=\tfrac15\sum_{m=1}^{5}\mu_h^{(m)}$, the mean of
+the equally weighted mixture.
+
+\section{Operational protocol}
+The model is trained once per season on all data through ISO week 39 and is then held
+fixed. Each weekly forecast is a single forward pass of under a second; training takes
+about 30 seconds on a laptop CPU. The 2025/26 weights use 888 windows (data through
+28 September 2025) and produce the 33 retrospective submissions. The 2026/27 weights use
+1\,008 windows (data through 27 September 2026). Training is deterministic on a given
+platform: retraining reproduces the weights and the 33 backtest files byte for byte. The
+weights ship with the code, so the hub's weekly workflow only runs the forward pass.
+Settings were chosen on 2024/25: number of epochs (300, 600 or 1\,200) and the calendar
+inputs.
+
+\section{Results}
+Table~\ref{tab:main} summarises accuracy. The 2024/25 hold-out was used to choose
+settings. The 2025/26 backtest was also used to compare the variants in
+Table~\ref{tab:ablation}. The 2026/27 check was run after the fact on frozen hub data,
+with weights trained only through 27 September 2026; the choice of $C=1$ over $C=2$ was
+made after seeing it. Figure~\ref{fig:forecasts} shows the national forecasts.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+ & 2024/25 hold-out & 2025/26 backtest & 2026/27 so far \\
+\midrule
+Hybrid, one epidemic ($C=1$, submitted) & 0.66 (0.68) & 0.53 (0.55) & 0.35 \\
+Hybrid, two epidemics ($C=2$) & 0.66 (0.65) & 0.50 (0.49) & 0.42 \\
+GRU only (decoder replaced by $\mu_h=(y_W+\frac12)e^{b_h}$) & 0.82 & 0.56 & -- \\
+zhang-xgb (best hub model in the backtest) & -- & 0.51 & -- \\
+Median of the six hub models & -- & 0.50 & -- \\
+Median of the six hub models and the hybrid ($C=1$) & -- & 0.49 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Mean absolute error relative to persistence. Values in parentheses use a second
+set of five random seeds. Forecasts scored: 99 (2024/25), 396 (2025/26) and 102
+(2026/27, targets through 6 December 2026).}
+\label{tab:main}
+\end{table}
+
+In the 2025/26 backtest the one-epidemic model's MAE by horizon is 57.5, 79.6, 84.8 and
+83.2 cases. The error barely grows from horizon 2 to 3, and horizon~3 is the best of all
+models (zhang-xgb 91.8). Horizon~0 is weaker than the best hub models (44--48). The
+model's log-scale errors correlate 0.41 with brannstrom-seirlovvader and 0.74--0.83 with
+the other hub models.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{forecasts-se.pdf}
+\caption{Sweden: observed weekly cases and the one-epidemic model's forecasts at
+horizon~0 (one week past the data) and horizon~3 (four weeks past the data), plotted at
+their target weeks.}
+\label{fig:forecasts}
+\end{figure}
+
+The live season started early. Over the 102 scored forecasts so far the model
+under-forecast slightly (mean error $-27$ cases). Hub models joined the live season at
+different times, so Table~\ref{tab:live} compares each with the hybrid on the forecasts
+they share.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+Hub model & Shared forecasts & Hub model MAE & Hybrid MAE \\
+\midrule
+zhang-xgb & 42 & 30.6 & 52.1 \\
+dvirnas-edm & 90 & 34.6 & 31.6 \\
+isi-respiro & 18 & 44.5 & 40.1 \\
+brannstrom-seirlovvader & 78 & 46.7 & 33.3 \\
+gerlee-history & 66 & 94.5 & 39.1 \\
+bergstrom-bayesNB & 30 & 101.8 & 58.2 \\
+\bottomrule
+\end{tabular}
+\caption{2026/27 rounds from 4 October to 13 December, scored against observations through
+6 December. MAE in cases on the forecasts each hub model shares with the hybrid ($C=1$).}
+\label{tab:live}
+\end{table}
+
+\textbf{Ablations.} Table~\ref{tab:ablation} removes parts of the calendar network for
+$C=1$; the encoder still receives $\bm s(t_W)$ in every row. Without the holiday flags
+the model was best on 2024/25 but worst on 2025/26, when the epidemic peaked over
+Christmas: error around Christmas rose from 141 to 230 cases. With two epidemics and no
+seasonal harmonics the scores were 0.77 and 0.56, so the second epidemic does not
+replace the seasonal term.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+Calendar inputs ($C=1$) & 2024/25 hold-out & 2025/26 backtest \\
+\midrule
+Harmonics and holidays (submitted) & 0.66 & 0.53 \\
+Harmonics only & 0.61 & 0.67 \\
+Holidays only & 0.70 & 0.58 \\
+None ($\Delta\gamma_d\equiv0$) & 0.79 & 0.56 \\
+\bottomrule
+\end{tabular}
+\caption{MAE relative to persistence with parts of the calendar network removed. A change
+of random seeds alone moves these values by about 0.02.}
+\label{tab:ablation}
+\end{table}
+
+\section{What the calendar term does}
+Because only $\Delta\gamma_d$ enters the forecast, the calendar term acts as a
+date-dependent change in transmission over the next four weeks. Table~\ref{tab:curve}
+isolates the seasonal harmonics by freezing $\bm s$ at the origin date, holidays still
+varying, in the trained 2025/26 model.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{lcc}
+\toprule
+Forecasts with data through & Change in transmission over 28 days & Factor on horizon-3 forecast \\
+\midrule
+2--23 November 2025 & $+30\%$ to $+46\%$ & 2.2 to 4.1 \\
+30 November -- 7 December & $+9\%$ to $+25\%$ & 1.7 to 2.6 \\
+14 December -- 4 January & $-2\%$ to $+3\%$ & 0.77 to 1.07 \\
+11 January -- 8 February & $+9\%$ to $+12\%$ & 1.16 to 1.57 \\
+15 February -- 26 April & $-1\%$ to $+7\%$ & 0.99 to 1.27 \\
+\bottomrule
+\end{tabular}
+\caption{Effect of the seasonal harmonics in the calendar network, Sweden, 2025/26.}
+\label{tab:curve}
+\end{table}
+
+The large November effect is the seasonal take-off, a real rise in transmission into
+winter, learned as an average over eight training seasons. The same push caused the
+overshoot of the first peak: from data through 30 November the horizon-3 forecast was
+2\,466 cases against 1\,682 observed, and 940 with the harmonics frozen. The
+January--February effect is what allows a plateau or second wave; it is not a physical
+seasonal effect but a stand-in for mechanisms the model lacks, such as a second strain.
+The spring effect is small. Plotted as a level, $\exp\gamma_\ell$ rises by 47--68\% from
+December to May, but this cumulative level never enters a forecast. Freezing the
+harmonics in the trained model raises Sweden's horizon-3 error from 200 to 307 cases;
+retraining without them costs less (Table~\ref{tab:ablation}).
+
+\section{Limitations and next steps}
+\textbf{Single strain.} The target sums influenza A and B, and the hub provides no split.
+The two-epidemic variant was meant to represent a second strain from the total alone,
+but its second epidemic holds a steady 11--16\% of cases, always grows fast and burns out
+quickly, and did not pick up the February 2026 wave. It adds flexibility to the curve
+rather than a second strain, and is not submitted.\\
+\textbf{Seasonal term.} The calendar network encodes an average season. In an atypical
+season it may push in the wrong direction, as at the first 2025/26 peak. Replacing it
+with a mechanism, rather than removing it, is the main modelling question.\\
+\textbf{Data.} About eight usable seasons and three series; two COVID seasons are
+excluded. Results rest on one hold-out season, one backtest season and eleven live
+rounds.\\
+\textbf{Output.} The hub collects point forecasts. The model's negative-binomial
+likelihood also gives predictive intervals, which are not yet used.
+
+\end{document}

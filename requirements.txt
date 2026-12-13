@@ -1,0 +1,5 @@
+# Exact versions used to train the packaged weights.
+# On Linux, install the CPU-only PyTorch build first to avoid GPU libraries:
+#   pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+numpy==2.0.2
+torch==2.8.0

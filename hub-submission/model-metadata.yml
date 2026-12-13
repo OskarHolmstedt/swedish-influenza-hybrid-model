@@ -1,0 +1,42 @@
+# DRAFT for model-metadata/holmstedt-hybrid.yml in the hub. Replace the TODO,
+# then validate in a hub checkout:
+#   validate-model-metadata model-metadata/holmstedt-hybrid.yml
+model_id: holmstedt-hybrid
+team_name: Oskar Holmstedt
+team_abbr: holmstedt
+model_name: Hybrid neural-renewal model
+model_abbr: hybrid
+model_version: 1.0.0
+model_contributors:
+  - name: Oskar Holmstedt
+    affiliation: Chalmers University of Technology and University of Gothenburg
+methods: >-
+  For each location, a recurrent neural network (GRU) reads the last 12 weeks
+  of log counts, with the national series as an extra input for the regions,
+  and estimates the current epidemic state: daily incidence, daily growth rate
+  and remaining susceptible capacity on the reported-case scale. A daily
+  renewal equation with a Gamma generation interval (mean 3 days, standard
+  deviation 1.5 days) and susceptible depletion carries that state four weeks
+  ahead. A small network maps seasonal harmonics, Swedish school-holiday
+  indicators (Christmas, sportlov weeks 7-9, Easter, höstlov, summer) and
+  location to a multiplier on transmission. All 5,575 parameters are trained
+  jointly by maximising a negative-binomial likelihood over past seasons,
+  excluding target weeks from 9 March 2020 to 30 June 2022. The model is
+  trained once per season on data through ISO week 39 and is then held fixed;
+  each weekly forecast is a single forward pass. The submitted value is the
+  mean of five networks trained from different random seeds. Only hub data
+  and calendar dates are used.
+# Existing values are statistical, mechanistic, baseline and ensemble. Ask the
+# hub operator whether "hybrid" is acceptable.
+method_category: TODO
+data_sources:
+  - Swedish Influenza Forecast Hub target and retrospective data
+  - Deterministic Gregorian calendar dates
+software:
+  - Python 3.12
+  - PyTorch 2.8
+  - NumPy 2.0
+code_repository: https://github.com/OskarHolmstedt/swedish-influenza-hybrid-model
+code_license: MIT
+license: CC-BY-4.0
+designated_model: true
